@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/hasura/go-graphql-client"
@@ -310,7 +311,13 @@ func run(url string, targetDirectory string) {
 		panic(err)
 	}
 
+	done := []string{}
+
 	for _, file := range files {
+		if slices.Contains(done, file.fileName) {
+			continue
+		}
+		done = append(done, file.fileName)
 		fmt.Printf("Downloading %s…\n", file.fileName)
 		downloadErr := downloadFile(file, targetDirectory)
 
