@@ -311,6 +311,7 @@ func run(url string, targetDirectory string) {
 	}
 
 	for _, file := range files {
+		fmt.Printf("Downloading %s…\n", file.fileName)
 		downloadErr := downloadFile(file, targetDirectory)
 
 		if downloadErr != nil {
