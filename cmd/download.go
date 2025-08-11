@@ -146,8 +146,7 @@ func getProgramUrls(queryId string) ([]File, error) {
 					}
 					audios {
 						title
-						downloadUrl,
-						allowDownload,
+						downloadUrl
 						url
 					}
 				}
@@ -184,6 +183,7 @@ func getCollectionUrls(queryId string) ([]File, error) {
 			  		audios {
 						title
 						downloadUrl
+						url
 			  		}
 				}
 		  	}
