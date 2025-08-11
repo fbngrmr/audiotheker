@@ -95,7 +95,7 @@ func extractQueryId(url string) (string, QueryType) {
 	}
 
 	// Collection
-	collectionPattern := regexp.MustCompile(`^https:\/\/www\.ardaudiothek\.de\/sammlung\/.*\/((?:urn:ard:show:)?[a-zA-Z0-9]+)$`)
+	collectionPattern := regexp.MustCompile(`^https:\/\/www\.ardaudiothek\.de\/sammlung\/.*\/((?:urn:ard:page:)?[a-zA-Z0-9]+)$`)
 	matches = collectionPattern.FindStringSubmatch(normalizedUrl)
 
 	if matches != nil {
@@ -103,7 +103,7 @@ func extractQueryId(url string) (string, QueryType) {
 	}
 
 	// Episode
-	episodePattern := regexp.MustCompile(`^https:\/\/www\.ardaudiothek\.de\/episode\/.*\/((?:urn:ard:show:)?[a-zA-Z0-9]+)$`)
+	episodePattern := regexp.MustCompile(`^https:\/\/www\.ardaudiothek\.de\/episode\/.*\/((?:urn:ard:episode:)?[a-zA-Z0-9]+)$`)
 	matches = episodePattern.FindStringSubmatch(normalizedUrl)
 
 	if matches != nil {
