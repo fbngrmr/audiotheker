@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/hasura/go-graphql-client"
@@ -74,6 +75,8 @@ func extractDownloadUrls(response *ItemsResponse) []File {
 		for _, audios := range nodes.Audios {
 			if audios.DownloadUrl != "" {
 				files = append(files, File{url: audios.DownloadUrl, fileName: toFileName(audios.Title, nodes.ProgramSet.Title)})
+			} else if audios.Url != "" {
+				files = append(files, File{url: audios.Url, fileName: toFileName(audios.Title, nodes.ProgramSet.Title)})
 			}
 		}
 	}
@@ -85,7 +88,7 @@ func extractQueryId(url string) (string, QueryType) {
 	normalizedUrl := strings.TrimSuffix(url, "/")
 
 	// Program
-	programPattern := regexp.MustCompile(`^https:\/\/www\.ardaudiothek\.de\/sendung\/.*\/(\d*)$`)
+	programPattern := regexp.MustCompile(`^https:\/\/www\.ardsounds\.de\/sendung.*\/((?:urn:ard:show:)?[a-zA-Z0-9]+)$`)
 	matches := programPattern.FindStringSubmatch(normalizedUrl)
 
 	if matches != nil {
@@ -93,7 +96,7 @@ func extractQueryId(url string) (string, QueryType) {
 	}
 
 	// Collection
-	collectionPattern := regexp.MustCompile(`^https:\/\/www\.ardaudiothek\.de\/sammlung\/.*\/(\d*)$`)
+	collectionPattern := regexp.MustCompile(`^https:\/\/www\.ardsounds\.de\/sammlung.*\/((?:urn:ard:page:)?[a-zA-Z0-9]+)$`)
 	matches = collectionPattern.FindStringSubmatch(normalizedUrl)
 
 	if matches != nil {
@@ -101,7 +104,7 @@ func extractQueryId(url string) (string, QueryType) {
 	}
 
 	// Episode
-	episodePattern := regexp.MustCompile(`^https:\/\/www\.ardaudiothek\.de\/episode\/.*\/(\d*)$`)
+	episodePattern := regexp.MustCompile(`^https:\/\/www\.ardsounds\.de\/episode.*\/((?:urn:ard:episode:)?[a-zA-Z0-9]+)$`)
 	matches = episodePattern.FindStringSubmatch(normalizedUrl)
 
 	if matches != nil {
@@ -119,8 +122,10 @@ type ItemsResponse struct {
 					Title string
 				}
 				Audios []struct {
-					Title       string
-					DownloadUrl string
+					Title         string
+					DownloadUrl   string
+					AllowDownload bool
+					Url           string
 				}
 			}
 		}
@@ -143,6 +148,7 @@ func getProgramUrls(queryId string) ([]File, error) {
 					audios {
 						title
 						downloadUrl
+						url
 					}
 				}
 			}
@@ -178,6 +184,7 @@ func getCollectionUrls(queryId string) ([]File, error) {
 			  		audios {
 						title
 						downloadUrl
+						url
 			  		}
 				}
 		  	}
@@ -210,6 +217,7 @@ func getEpisodeUrls(queryId string) ([]File, error) {
 			Audios []struct {
 				Title       string
 				DownloadUrl *string
+				Url         string
 			}
 		}
 	}
@@ -222,7 +230,8 @@ func getEpisodeUrls(queryId string) ([]File, error) {
 		  	audios {
 				title
 				downloadUrl
-		  	}
+				url
+			}
 		}
 	}`
 	variables := map[string]interface{}{
@@ -241,6 +250,9 @@ func getEpisodeUrls(queryId string) ([]File, error) {
 		if audios.DownloadUrl != nil {
 			if *audios.DownloadUrl != "" {
 				file := File{url: *audios.DownloadUrl, fileName: toFileName(audios.Title, response.Result.ProgramSet.Title)}
+				files = append(files, file)
+			} else {
+				file := File{url: *&audios.Url, fileName: toFileName(audios.Title, response.Result.ProgramSet.Title)}
 				files = append(files, file)
 			}
 		}
@@ -299,7 +311,14 @@ func run(url string, targetDirectory string) {
 		panic(err)
 	}
 
+	done := []string{}
+
 	for _, file := range files {
+		if slices.Contains(done, file.fileName) {
+			continue
+		}
+		done = append(done, file.fileName)
+		fmt.Printf("Downloading %s…\n", file.fileName)
 		downloadErr := downloadFile(file, targetDirectory)
 
 		if downloadErr != nil {

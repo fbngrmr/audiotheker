@@ -22,7 +22,7 @@
 <!-- ABOUT THE PROJECT -->
 ## About The Project
 
-`audiotheker` allows downloading all episodes of a program/collection or an individual episode in the [ARD Audiothek](https://www.ardaudiothek.de/). It queries the official [GraphQL API](https://api.ardaudiothek.de/docs/#/GraphQL) to gather the download URLs.
+`audiotheker` allows downloading all episodes of a program/collection or an individual episode in [ARD Sounds](https://www.ardsounds.de/). It queries the official [GraphQL API](https://api.ardaudiothek.de/docs/#/GraphQL) to gather the download URLs.
 
 <p align="right">(<a href="#top">back to top</a>)</p>
 
@@ -83,7 +83,7 @@ Copy the URL to a program, collection, or an individual episode from your browse
 
 ```sh
 $ ./build/audiotheker download \
-   "https://www.ardaudiothek.de/sendung/j-r-r-tolkien-der-herr-der-ringe-fantasy-hoerspiel-klassiker/12197351/" \
+   "https://www.ardsounds.de/sendung/der-ring-des-nibelungen/urn:ard:show:ef7f1eda15c08795/" \
    PATH/TO/YOUR/DOWNLOADS
 ```
 
@@ -94,7 +94,7 @@ $ docker run \
    --user $(id -u):$(id -g) \
    -v PATH/TO/YOUR/DOWNLOADS:/download \
    audiotheker:0.2.0 download \
-   "https://www.ardaudiothek.de/sendung/j-r-r-tolkien-der-herr-der-ringe-fantasy-hoerspiel-klassiker/12197351/" \
+   "https://www.ardsounds.de/sendung/der-ring-des-nibelungen/urn:ard:show:ef7f1eda15c08795/" \
    /download
 ```
 
