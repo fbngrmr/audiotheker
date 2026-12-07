@@ -34,6 +34,12 @@ type File struct {
 
 var nonAlphanumericRegex = regexp.MustCompile(`[^a-zA-Z0-9 äÄöÖüÜ\-\_]+`)
 
+var (
+	programPattern    = regexp.MustCompile(`^https:\/\/(?:www\.)?(?:ardaudiothek|ardsounds)\.de\/sendung\/(?:.*\/)?(urn:ard:[a-zA-Z0-9:_-]+|\d+)$`)
+	collectionPattern = regexp.MustCompile(`^https:\/\/(?:www\.)?(?:ardaudiothek|ardsounds)\.de\/sammlung\/(?:.*\/)?(urn:ard:[a-zA-Z0-9:_-]+|\d+)$`)
+	episodePattern    = regexp.MustCompile(`^https:\/\/(?:www\.)?(?:ardaudiothek|ardsounds)\.de\/episode\/(?:.*\/)?(urn:ard:[a-zA-Z0-9:_-]+|\d+)$`)
+)
+
 func toFileName(episodeTitle string, programTitle string) string {
 	value := programTitle + "_-_" + episodeTitle
 	return strings.Replace(nonAlphanumericRegex.ReplaceAllString(strings.Replace(value, "/", "_", -1), ""), " ", "_", -1)
@@ -67,13 +73,21 @@ func downloadFile(file File, targetDirectory string) (err error) {
 	return nil
 }
 
-func extractDownloadUrls(response *ItemsResponse) []File {
+func pickEpisodeTitle(nodeTitle, audioTitle string) string {
+	if nodeTitle != "" {
+		return nodeTitle
+	}
+	return audioTitle
+}
+
+func extractDownloadUrls(items ItemsConnection) []File {
 	var files []File
 
-	for _, nodes := range response.Result.Items.Nodes {
-		for _, audios := range nodes.Audios {
-			if audios.DownloadUrl != "" {
-				files = append(files, File{url: audios.DownloadUrl, fileName: toFileName(audios.Title, nodes.ProgramSet.Title)})
+	for _, node := range items.Nodes {
+		for _, audio := range node.Audios {
+			if audio.DownloadUrl != "" {
+				title := pickEpisodeTitle(node.Title, audio.Title)
+				files = append(files, File{url: audio.DownloadUrl, fileName: toFileName(title, node.ProgramSet.Title)})
 			}
 		}
 	}
@@ -81,62 +95,67 @@ func extractDownloadUrls(response *ItemsResponse) []File {
 	return files
 }
 
-func extractQueryId(url string) (string, QueryType) {
-	normalizedUrl := strings.TrimSuffix(url, "/")
+func extractQueryId(rawURL string) (string, QueryType) {
+	normalizedUrl := strings.SplitN(rawURL, "?", 2)[0]
+	normalizedUrl = strings.TrimSuffix(normalizedUrl, "/")
 
-	// Program
-	programPattern := regexp.MustCompile(`^https:\/\/www\.ardaudiothek\.de\/sendung\/.*\/(\d*)$`)
-	matches := programPattern.FindStringSubmatch(normalizedUrl)
-
-	if matches != nil {
+	if matches := programPattern.FindStringSubmatch(normalizedUrl); matches != nil {
 		return matches[1], Program
 	}
-
-	// Collection
-	collectionPattern := regexp.MustCompile(`^https:\/\/www\.ardaudiothek\.de\/sammlung\/.*\/(\d*)$`)
-	matches = collectionPattern.FindStringSubmatch(normalizedUrl)
-
-	if matches != nil {
+	if matches := collectionPattern.FindStringSubmatch(normalizedUrl); matches != nil {
 		return matches[1], Collection
 	}
-
-	// Episode
-	episodePattern := regexp.MustCompile(`^https:\/\/www\.ardaudiothek\.de\/episode\/.*\/(\d*)$`)
-	matches = episodePattern.FindStringSubmatch(normalizedUrl)
-
-	if matches != nil {
+	if matches := episodePattern.FindStringSubmatch(normalizedUrl); matches != nil {
 		return matches[1], Episode
 	}
 
 	return "", Unknown
 }
 
-type ItemsResponse struct {
-	Result struct {
-		Items struct {
-			Nodes []struct {
-				ProgramSet struct {
-					Title string
-				}
-				Audios []struct {
-					Title       string
-					DownloadUrl string
-				}
-			}
+type ItemsConnection struct {
+	PageInfo struct {
+		HasNextPage bool
+		EndCursor   string
+	}
+	Nodes []struct {
+		Title      string
+		ProgramSet struct {
+			Title string
+		}
+		Audios []struct {
+			Title       string
+			DownloadUrl string
 		}
 	}
 }
 
+type ProgramResponse struct {
+	Result struct {
+		Items ItemsConnection
+	}
+}
+
+type CollectionResponse struct {
+	Result struct {
+		Items ItemsConnection
+	}
+}
+
 func getProgramUrls(queryId string) ([]File, error) {
-	query := `query ProgramSetEpisodesQuery($id: ID!, $offset: Int!, $count: Int!) {
+	query := `query ProgramSetEpisodesQuery($id: ID!, $count: Int!, $cursor: Cursor) {
 		result: programSet(id: $id) {
 			items(
-				offset: $offset
 				first: $count
+				after: $cursor
 				orderBy: PUBLISH_DATE_DESC
 				filter: { isPublished: { equalTo: true } }
 			) {
+				pageInfo {
+					hasNextPage
+					endCursor
+				}
 				nodes {
+					title
 					programSet {
 						title
 					}
@@ -148,62 +167,87 @@ func getProgramUrls(queryId string) ([]File, error) {
 			}
 		}
   	}`
-	variables := map[string]interface{}{
-		"id":     queryId,
-		"offset": 0,
-		"count":  100,
+
+	var allFiles []File
+	var cursor *string
+
+	for {
+		variables := map[string]interface{}{
+			"id":     queryId,
+			"count":  100,
+			"cursor": cursor,
+		}
+
+		var response ProgramResponse
+		if err := sendGraphQlQuery(query, variables, &response); err != nil {
+			return nil, err
+		}
+
+		allFiles = append(allFiles, extractDownloadUrls(response.Result.Items)...)
+
+		if !response.Result.Items.PageInfo.HasNextPage || response.Result.Items.PageInfo.EndCursor == "" {
+			break
+		}
+		next := response.Result.Items.PageInfo.EndCursor
+		cursor = &next
 	}
 
-	var response ItemsResponse
-	graphQlError := sendGraphQlQuery(query, variables, &response)
-
-	if graphQlError != nil {
-		return nil, graphQlError
-	}
-
-	urls := extractDownloadUrls(&response)
-
-	return urls, nil
+	return allFiles, nil
 }
 
 func getCollectionUrls(queryId string) ([]File, error) {
-	query := `query EpisodesQuery($id: ID!, $offset: Int!, $limit: Int!) {
+	query := `query EpisodesQuery($id: ID!, $limit: Int!, $offset: Int!) {
 		result: editorialCollection(id: $id, offset: $offset, limit: $limit) {
 			items {
+				pageInfo {
+					hasNextPage
+					endCursor
+				}
 				nodes {
-			  		id
+					title
 					programSet {
 						title
 					}
-			  		audios {
+					audios {
 						title
 						downloadUrl
-			  		}
+					}
 				}
-		  	}
+			}
 		}
 	}`
-	variables := map[string]interface{}{
-		"id":     queryId,
-		"offset": 0,
-		"limit":  100,
+
+	var allFiles []File
+	offset := 0
+	const pageSize = 100
+
+	for {
+		variables := map[string]interface{}{
+			"id":     queryId,
+			"offset": offset,
+			"limit":  pageSize,
+		}
+
+		var response CollectionResponse
+		if err := sendGraphQlQuery(query, variables, &response); err != nil {
+			return nil, err
+		}
+
+		allFiles = append(allFiles, extractDownloadUrls(response.Result.Items)...)
+
+		if len(response.Result.Items.Nodes) < pageSize {
+			break
+		}
+		offset += pageSize
 	}
 
-	var response ItemsResponse
-	graphQlError := sendGraphQlQuery(query, variables, &response)
-
-	if graphQlError != nil {
-		return nil, graphQlError
-	}
-
-	files := extractDownloadUrls(&response)
-
-	return files, nil
+	return allFiles, nil
 }
 
 func getEpisodeUrls(queryId string) ([]File, error) {
 	type ItemResponse struct {
 		Result struct {
+			Title      string
 			ProgramSet struct {
 				Title string
 			}
@@ -216,6 +260,7 @@ func getEpisodeUrls(queryId string) ([]File, error) {
 
 	query := `query EpisodeQuery($id: ID!) {
 		result: item(id: $id) {
+			title
 			programSet {
 				title
 			}
@@ -230,19 +275,15 @@ func getEpisodeUrls(queryId string) ([]File, error) {
 	}
 
 	var response ItemResponse
-	graphQlError := sendGraphQlQuery(query, variables, &response)
-
-	if graphQlError != nil {
-		return nil, graphQlError
+	if err := sendGraphQlQuery(query, variables, &response); err != nil {
+		return nil, err
 	}
 
 	var files []File
-	for _, audios := range response.Result.Audios {
-		if audios.DownloadUrl != nil {
-			if *audios.DownloadUrl != "" {
-				file := File{url: *audios.DownloadUrl, fileName: toFileName(audios.Title, response.Result.ProgramSet.Title)}
-				files = append(files, file)
-			}
+	for _, audio := range response.Result.Audios {
+		if audio.DownloadUrl != nil && *audio.DownloadUrl != "" {
+			title := pickEpisodeTitle(response.Result.Title, audio.Title)
+			files = append(files, File{url: *audio.DownloadUrl, fileName: toFileName(title, response.Result.ProgramSet.Title)})
 		}
 	}
 
@@ -284,8 +325,8 @@ func getDownloadUrls(url string) ([]File, error) {
 
 var DownloadCmd = &cobra.Command{
 	Use:   "download [URL] [targetDirectory]",
-	Short: "Download all episodes of a program/collection or an individual episode in the ARD Audiothek.",
-	Long:  "Download all episodes of a program/collection or an individual episode in the ARD Audiothek. Limited to 100 episodes.",
+	Short: "Download all episodes of a program/collection or an individual episode in the ARD Audiothek / ARD Sounds.",
+	Long:  "Download all episodes of a program/collection or an individual episode in the ARD Audiothek / ARD Sounds.",
 	Args:  cobra.ExactArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
 		run(args[0], args[1])
